@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\SafeFileName;
 use App\Support\SafeOrderBy;
 use App\Traits\HasCustomFieldsTrait;
 use Carbon\Carbon;
@@ -23,6 +24,18 @@ class Expense extends Model implements HasMedia
     ];
 
     protected $guarded = ['id'];
+
+    /**
+     * Receipts are financial documents: keep them on the private disk.
+     * The media-library default disk is public with sequential paths
+     * ({mediaId}/{original filename}), so a receipt URL was guessable
+     * without any credentials. Views already go through the authorized
+     * receipt controllers, which read by path.
+     */
+    public function registerMediaCollections(): void
+    {
+        $this->addMediaCollection('receipts')->useDisk('local');
+    }
 
     protected $appends = [
         'formattedExpenseDate',
@@ -186,16 +199,18 @@ class Expense extends Model implements HasMedia
 
     public function scopeWhereExpense($query, $expense_id)
     {
-        $query->orWhere('id', $expense_id);
+        $query->where('expenses.id', $expense_id);
     }
 
     public function scopeWhereSearch($query, $search)
     {
         foreach (explode(' ', $search) as $term) {
-            $query->whereHas('category', function ($query) use ($term) {
-                $query->where('name', 'LIKE', '%'.$term.'%');
-            })
-                ->orWhere('notes', 'LIKE', '%'.$term.'%');
+            $query->where(function ($query) use ($term) {
+                $query->whereHas('category', function ($query) use ($term) {
+                    $query->where('name', 'LIKE', '%'.$term.'%');
+                })
+                    ->orWhere('notes', 'LIKE', '%'.$term.'%');
+            });
         }
     }
 
@@ -245,7 +260,9 @@ class Expense extends Model implements HasMedia
         }
 
         if ($request->hasFile('attachment_receipt')) {
-            $expense->addMediaFromRequest('attachment_receipt')->toMediaCollection('receipts');
+            $expense->addMediaFromRequest('attachment_receipt')
+                ->usingFileName(SafeFileName::forUpload($request->file('attachment_receipt')))
+                ->toMediaCollection('receipts');
         }
 
         if ($request->customFields) {
@@ -272,7 +289,9 @@ class Expense extends Model implements HasMedia
         }
         if ($request->hasFile('attachment_receipt')) {
             $this->clearMediaCollection('receipts');
-            $this->addMediaFromRequest('attachment_receipt')->toMediaCollection('receipts');
+            $this->addMediaFromRequest('attachment_receipt')
+                ->usingFileName(SafeFileName::forUpload($request->file('attachment_receipt')))
+                ->toMediaCollection('receipts');
         }
 
         if ($request->customFields) {
